@@ -1,24 +1,60 @@
 #!/usr/bin/env bash
 
+usb_bandwidth_device_names() {
+    local device bus number name vendor product
+    for device in "$1"/*; do
+        { IFS= read -r bus <"$device/busnum" &&
+            IFS= read -r number <"$device/devnum"; } 2>/dev/null || continue
+        if ! { IFS= read -r name <"$device/product"; } 2>/dev/null || [[ -z "$name" ]]; then
+            { IFS= read -r vendor <"$device/idVendor" &&
+                IFS= read -r product <"$device/idProduct"; } 2>/dev/null || continue
+            name="$vendor:$product"
+        fi
+        printf '%s %s %s\n' "$bus" "$number" "$name"
+    done
+}
+
 usb_bandwidth_render() {
     LC_ALL=C awk -v ascii="$1" '
         BEGIN {
             split("▏ ▎ ▍ ▌ ▋ ▊ ▉ █", blocks, " ")
         }
+        function speed_label(rate) {
+            return rate >= 1000 ? sprintf("%g Gbps", rate / 1000) : sprintf("%g Mbps", rate)
+        }
+        FILENAME != "-" {
+            key = ($1 + 0) SUBSEP ($2 + 0)
+            sub(/^[^ ]+ [^ ]+ /, "")
+            gsub(/[[:cntrl:]]/, " ")
+            names[key] = $0
+            next
+        }
         {
-            lines[NR] = $0
+            if ($0 ~ /^\/:[[:space:]]+Bus[[:space:]]+[0-9]+/)
+                bus = $3 + 0
+            line = $0
             if ($NF ~ /^[0-9]+([.][0-9]+)?M$/) {
-                rates[NR] = $NF + 0
-                if (rates[NR] > fastest)
-                    fastest = rates[NR]
-                if (length($0) > width)
-                    width = length($0)
+                rates[FNR] = $NF + 0
+                if (rates[FNR] > fastest)
+                    fastest = rates[FNR]
+                sub(/[0-9]+([.][0-9]+)?M[[:space:]]*$/, "", line)
+                if (match(line, /[[:space:]]Dev +[0-9]+,/)) {
+                    device = substr(line, RSTART + 4, RLENGTH - 4) + 0
+                    key = bus SUBSEP device
+                    if (key in names)
+                        line = line names[key] ", "
+                }
+                line = line speed_label(rates[FNR])
+                if (length(line) > width)
+                    width = length(line)
             }
+            count = FNR
+            lines[count] = line
         }
         END {
             if (fastest > 0)
-                printf "USB link speed (full bar = %g Mbps)\n\n", fastest
-            for (i = 1; i <= NR; i++) {
+                printf "USB link speed (full bar = %s)\n\n", speed_label(fastest)
+            for (i = 1; i <= count; i++) {
                 if (!(i in rates) || fastest <= 0) {
                     print lines[i]
                     continue
@@ -39,7 +75,7 @@ usb_bandwidth_render() {
                 print ""
             }
         }
-    '
+    ' "$2" -
 }
 
 usb_bandwidth_main() {
@@ -50,7 +86,7 @@ usb_bandwidth_main() {
                 cat <<'EOF'
 Usage: codevilot usb-bandwidth [options]
 
-Show the USB port tree and negotiated link speeds once on Linux.
+Show USB device names and negotiated link speeds in the Linux port tree.
 
   --watch [seconds]   Refresh until Ctrl-C (default interval: 1 second)
   --watch=<seconds>   Set the refresh interval
@@ -103,7 +139,7 @@ EOF
             printf '%s  (refresh every %ss, Ctrl-C to stop)\n\n' "$(date '+%F %T')" "$interval"
         fi
         if [[ -n "$topology" ]]; then
-            usb_bandwidth_render "$ascii" <<<"$topology" || return $?
+            usb_bandwidth_render "$ascii" <(usb_bandwidth_device_names /sys/bus/usb/devices) <<<"$topology" || return $?
         fi
         (( watch )) || return 0
         sleep "$interval" || return $?
