@@ -15,17 +15,21 @@ usb_bandwidth_device_names() {
 }
 
 usb_bandwidth_render() {
-    LC_ALL=C awk -v ascii="$1" '
+    LC_ALL=C awk -v ascii="$1" -v color="$3" '
         BEGIN {
             split("▏ ▎ ▍ ▌ ▋ ▊ ▉ █", blocks, " ")
         }
         function speed_label(rate) {
             return rate >= 1000 ? sprintf("%g Gbps", rate / 1000) : sprintf("%g Mbps", rate)
         }
+        function highlight(value, code) {
+            return color && code ? sprintf("%c[%dm%s%c[0m", 27, code, value, 27) : value
+        }
         FILENAME != "-" {
             key = ($1 + 0) SUBSEP ($2 + 0)
             sub(/^[^ ]+ [^ ]+ /, "")
             gsub(/[[:cntrl:]]/, " ")
+            gsub(/^ +| +$/, "")
             names[key] = $0
             next
         }
@@ -38,15 +42,23 @@ usb_bandwidth_render() {
                 if (rates[FNR] > fastest)
                     fastest = rates[FNR]
                 sub(/[0-9]+([.][0-9]+)?M[[:space:]]*$/, "", line)
+                name = ""
                 if (match(line, /[[:space:]]Dev +[0-9]+,/)) {
                     device = substr(line, RSTART + 4, RLENGTH - 4) + 0
                     key = bus SUBSEP device
-                    if (key in names)
-                        line = line names[key] ", "
+                    if (names[key] != "")
+                        name = names[key] ", "
                 }
-                line = line speed_label(rates[FNR])
-                if (length(line) > width)
-                    width = length(line)
+                speed = speed_label(rates[FNR])
+                columns[FNR] = length(line name speed)
+                if (columns[FNR] > width)
+                    width = columns[FNR]
+                model = tolower(name)
+                name_color = model ~ /^zed([^[:alnum:]]|$)/ ? 96 : (model ~ /realsense/ ? 95 : 0)
+                speed_color = 0
+                if ($0 ~ /, Class=Video,/ && rates[FNR] > 0 && rates[FNR] <= 480)
+                    speed_color = 93
+                line = line highlight(name, name_color) highlight(speed, speed_color)
             }
             count = FNR
             lines[count] = line
@@ -63,7 +75,7 @@ usb_bandwidth_render() {
                 filled = int(steps * rates[i] / fastest + 0.5)
                 if (rates[i] > 0 && filled == 0)
                     filled = 1
-                printf "%-*s  ", width, lines[i]
+                printf "%s%*s  ", lines[i], width - columns[i], ""
                 for (j = 0; j < 20; j++) {
                     if (ascii)
                         printf "%s", (j < filled ? "=" : ".")
@@ -79,7 +91,7 @@ usb_bandwidth_render() {
 }
 
 usb_bandwidth_main() {
-    local topology frame header watch=0 interval=1 ascii=0
+    local topology frame header watch=0 interval=1 ascii=0 color=0
     while (( $# > 0 )); do
         case "$1" in
             -h|--help)
@@ -130,11 +142,14 @@ EOF
         return 1
     fi
 
+    if [[ -t 1 && "${TERM:-dumb}" != dumb && -z "${NO_COLOR:-}" ]]; then
+        color=1
+    fi
     while true; do
         topology="$(LC_ALL=C lsusb -t)" || return $?
         frame=""
         if [[ -n "$topology" ]]; then
-            frame="$(usb_bandwidth_render "$ascii" <(usb_bandwidth_device_names /sys/bus/usb/devices) <<<"$topology")" || return $?
+            frame="$(usb_bandwidth_render "$ascii" <(usb_bandwidth_device_names /sys/bus/usb/devices) "$color" <<<"$topology")" || return $?
         fi
         if (( watch )); then
             printf -v header '%s  (refresh every %ss, Ctrl-C to stop)' "$(date '+%F %T')" "$interval"

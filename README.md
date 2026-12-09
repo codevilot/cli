@@ -313,6 +313,10 @@ SuperSpeed link. Unicode bars compare link speeds against the fastest
 rate shown. The chart uses standard `awk`. Use `--ascii` for terminals that
 cannot display Unicode.
 
+On color terminals, ZED names appear in cyan, RealSense names in magenta,
+and video links at 480 Mbps or below in yellow. Set `NO_COLOR=1` to disable
+colors.
+
 ```text
 USB link speed (full bar = 5 Gbps)
 
