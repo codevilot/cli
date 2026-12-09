@@ -299,6 +299,8 @@ wlan0      36    5180      yes     -95 dBm  66.8%      30.5%      14.2%      102
 
 On Linux (including Jetson), `usb-bandwidth` uses `lsusb -t` from the
 `usbutils` package to show the USB port tree and negotiated link speeds.
+It reads product names from Linux sysfs and shows the USB vendor and product
+IDs when a device does not report a name.
 It is also available from **Info → Show USB link speeds**.
 
 ```bash
@@ -306,18 +308,18 @@ curl -fsSL https://raw.githubusercontent.com/codevilot/cli/main/entry.sh \
   | bash -s -- usb-bandwidth
 ```
 
-`480M` indicates a 480 Mbps USB 2.0 High-Speed link. `5000M` indicates
-a 5 Gbps SuperSpeed link. Unicode bars compare link speeds against the fastest
+`480 Mbps` indicates a USB 2.0 High-Speed link. `5 Gbps` indicates a
+SuperSpeed link. Unicode bars compare link speeds against the fastest
 rate shown. The chart uses standard `awk`. Use `--ascii` for terminals that
 cannot display Unicode.
 
 ```text
-USB link speed (full bar = 5000 Mbps)
+USB link speed (full bar = 5 Gbps)
 
-/:  Bus 02.Port 1: Dev 1, Class=root_hub, Driver=xhci_hcd/4p, 5000M  ████████████████████
-    |__ Port 2: Dev 3, If 0, Class=Hub, Driver=hub/4p, 5000M         ████████████████████
-/:  Bus 01.Port 1: Dev 1, Class=root_hub, Driver=xhci_hcd/4p, 480M   █▉░░░░░░░░░░░░░░░░░░
-    |__ Port 3: Dev 4, If 0, Class=Video, Driver=uvcvideo, 480M      █▉░░░░░░░░░░░░░░░░░░
+/:  Bus 02.Port 1: Dev 1, Class=root_hub, Driver=xhci_hcd/4p, 5 Gbps              ████████████████████
+    |__ Port 2: Dev 3, If 0, Class=Video, Driver=uvcvideo, ZED 2i, 5 Gbps         ████████████████████
+/:  Bus 01.Port 1: Dev 1, Class=root_hub, Driver=xhci_hcd/4p, 480 Mbps            █▉░░░░░░░░░░░░░░░░░░
+    |__ Port 3: Dev 3, If 0, Class=Video, Driver=uvcvideo, USB Camera, 480 Mbps    █▉░░░░░░░░░░░░░░░░░░
 ```
 
 The command prints one snapshot by default. Use `--watch` to refresh every
