@@ -343,6 +343,11 @@ power-cycled. Enter a number to restart that port immediately. Press `r` to
 refresh or `0` to exit. Ports with a USB companion require coordinated
 switching and are omitted.
 
+After a restart, the menu waits for the device to re-enumerate and reports
+the observed link speed or a timeout. When the kernel journal is accessible,
+it summarizes disconnects and USB protocol or stalled-request errors on the
+selected path during the restart.
+
 The menu uses root or `sudo` and prefers the kernel's USB port `disable`
 attribute. On ARM64 and x86-64 Linux it can also send USB hub requests through
 a bundled static helper, including on older kernels without that attribute.
