@@ -17,6 +17,7 @@ REQUIRED_FILES=(
     "commands/git-origin.sh"
     "commands/wifi-survey.sh"
     "commands/usb-bandwidth.sh"
+    "commands/usb-power.sh"
 )
 
 debug() {
@@ -239,6 +240,8 @@ load_modules() {
     . "$TEMP_DIR/commands/wifi-survey.sh"
     # shellcheck source=commands/usb-bandwidth.sh
     . "$TEMP_DIR/commands/usb-bandwidth.sh"
+    # shellcheck source=commands/usb-power.sh
+    . "$TEMP_DIR/commands/usb-power.sh"
 }
 
 show_help() {

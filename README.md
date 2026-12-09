@@ -336,6 +336,19 @@ curl -fsSL https://raw.githubusercontent.com/codevilot/cli/main/entry.sh \
 
 Devices on a hub share its upstream link. Actual throughput requires a transfer measurement.
 
+The tree labels hub power switching when USB permissions allow reading the
+hub descriptor. Run `usb-bandwidth --power` for an interactive list of ports
+on hubs that report individual power switching. Choose a port and confirm
+whether to turn it on, turn it off, or restart it. Ports with a USB companion
+are omitted because they require coordinated switching.
+
+The menu uses root or `sudo` and the kernel's USB port `disable` attribute.
+It requires no additional packages or compiler beyond the existing CLI
+requirements. The attribute is normally available starting with Linux 6.0.
+Older kernels can control ports through this menu only if their vendor
+backported it. The menu shows the state reported by the kernel. Measure VBUS
+to verify that the port actually cuts electrical power.
+
 ## Tests
 
 Run:
