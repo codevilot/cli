@@ -338,9 +338,10 @@ Devices on a hub share its upstream link. Actual throughput requires a transfer 
 
 The tree labels hub power switching when USB permissions allow reading the
 hub descriptor. Run `usb-bandwidth --power` to see the same USB tree and link
-speed bars above a list of ports you can control. Choose a port and confirm
-whether to turn it on, turn it off, or restart it. Ports with a USB companion
-are omitted because they require coordinated switching.
+speed bars above a list of connected devices on enabled ports that can be
+power-cycled. Enter a number to restart that port immediately. Press `r` to
+refresh or `0` to exit. Ports with a USB companion require coordinated
+switching and are omitted.
 
 The menu uses root or `sudo` and prefers the kernel's USB port `disable`
 attribute. On ARM64 and x86-64 Linux it can also send USB hub requests through
