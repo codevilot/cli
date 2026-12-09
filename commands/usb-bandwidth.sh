@@ -79,7 +79,7 @@ usb_bandwidth_render() {
 }
 
 usb_bandwidth_main() {
-    local topology watch=0 interval=1 ascii=0
+    local topology frame header watch=0 interval=1 ascii=0
     while (( $# > 0 )); do
         case "$1" in
             -h|--help)
@@ -132,14 +132,21 @@ EOF
 
     while true; do
         topology="$(LC_ALL=C lsusb -t)" || return $?
-        if (( watch )); then
-            if [[ -t 1 && "${TERM:-dumb}" != dumb ]]; then
-                printf '\033[H\033[2J'
-            fi
-            printf '%s  (refresh every %ss, Ctrl-C to stop)\n\n' "$(date '+%F %T')" "$interval"
-        fi
+        frame=""
         if [[ -n "$topology" ]]; then
-            usb_bandwidth_render "$ascii" <(usb_bandwidth_device_names /sys/bus/usb/devices) <<<"$topology" || return $?
+            frame="$(usb_bandwidth_render "$ascii" <(usb_bandwidth_device_names /sys/bus/usb/devices) <<<"$topology")" || return $?
+        fi
+        if (( watch )); then
+            printf -v header '%s  (refresh every %ss, Ctrl-C to stop)' "$(date '+%F %T')" "$interval"
+            frame="$header${frame:+$'\n\n'$frame}"
+            if [[ -t 1 && "${TERM:-dumb}" != dumb ]]; then
+                # Overwrite the previous frame, clearing only leftover text.
+                printf '\033[H%s\033[J\n' "${frame//$'\n'/$'\033[K\r\n'}"
+            else
+                printf '%s\n' "$frame"
+            fi
+        elif [[ -n "$frame" ]]; then
+            printf '%s\n' "$frame"
         fi
         (( watch )) || return 0
         sleep "$interval" || return $?
