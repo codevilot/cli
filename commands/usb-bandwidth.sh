@@ -26,6 +26,12 @@ usb_bandwidth_render() {
             return color && code ? sprintf("%c[%dm%s%c[0m", 27, code, value, 27) : value
         }
         FILENAME != "-" {
+            if ($1 == "power") {
+                key = ($2 + 0) SUBSEP ($3 + 0)
+                sub(/^power [^ ]+ [^ ]+ /, "")
+                power_modes[key] = $0
+                next
+            }
             key = ($1 + 0) SUBSEP ($2 + 0)
             sub(/^[^ ]+ [^ ]+ /, "")
             gsub(/[[:cntrl:]]/, " ")
@@ -43,13 +49,20 @@ usb_bandwidth_render() {
                     fastest = rates[FNR]
                 sub(/[0-9]+([.][0-9]+)?M[[:space:]]*$/, "", line)
                 name = ""
+                power = ""
                 if (match(line, /[[:space:]]Dev +[0-9]+,/)) {
                     device = substr(line, RSTART + 4, RLENGTH - 4) + 0
                     key = bus SUBSEP device
                     if (names[key] != "")
                         name = names[key] ", "
+                    if ($0 ~ /, Class=(Hub|root_hub),/) {
+                        power = power_modes[key]
+                        if (power == "")
+                            power = "power unknown"
+                        power = " [" power "]"
+                    }
                 }
-                speed = speed_label(rates[FNR])
+                speed = speed_label(rates[FNR]) power
                 columns[FNR] = length(line name speed)
                 if (columns[FNR] > width)
                     width = columns[FNR]
@@ -91,7 +104,7 @@ usb_bandwidth_render() {
 }
 
 usb_bandwidth_main() {
-    local topology frame header watch=0 interval=1 ascii=0 color=0
+    local topology previous_topology="" modes="" frame header watch=0 interval=1 ascii=0 color=0 power_menu=0
     while (( $# > 0 )); do
         case "$1" in
             -h|--help)
@@ -103,6 +116,7 @@ Show USB device names and negotiated link speeds in the Linux port tree.
   --watch [seconds]   Refresh until Ctrl-C (default interval: 1 second)
   --watch=<seconds>   Set the refresh interval
   --ascii             Use ASCII bars
+  --power             Open the interactive USB port power menu
   -h, --help          Show help
 EOF
                 return 0
@@ -121,6 +135,9 @@ EOF
                 ;;
             --ascii)
                 ascii=1
+                ;;
+            --power)
+                power_menu=1
                 ;;
             *)
                 print_error "Unknown option for usb-bandwidth: $1"
@@ -141,15 +158,30 @@ EOF
         print_error "lsusb is required. Install the usbutils package (Ubuntu/Jetson: sudo apt install usbutils)."
         return 1
     fi
+    if (( power_menu )); then
+        if (( watch )); then
+            print_error "--power and --watch cannot be used together."
+            return 2
+        fi
+        usb_power_menu
+        return $?
+    fi
 
     if [[ -t 1 && "${TERM:-dumb}" != dumb && -z "${NO_COLOR:-}" ]]; then
         color=1
     fi
     while true; do
         topology="$(LC_ALL=C lsusb -t)" || return $?
+        if [[ "$topology" != "$previous_topology" ]]; then
+            modes="$(usb_power_hub_modes)"
+            previous_topology="$topology"
+        fi
         frame=""
         if [[ -n "$topology" ]]; then
-            frame="$(usb_bandwidth_render "$ascii" <(usb_bandwidth_device_names /sys/bus/usb/devices) "$color" <<<"$topology")" || return $?
+            frame="$(usb_bandwidth_render "$ascii" <(
+                usb_bandwidth_device_names /sys/bus/usb/devices
+                printf '%s\n' "$modes"
+            ) "$color" <<<"$topology")" || return $?
         fi
         if (( watch )); then
             printf -v header '%s  (refresh every %ss, Ctrl-C to stop)' "$(date '+%F %T')" "$interval"
