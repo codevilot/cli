@@ -307,17 +307,25 @@ curl -fsSL https://raw.githubusercontent.com/codevilot/cli/main/entry.sh \
 ```
 
 `480M` indicates a 480 Mbps USB 2.0 High-Speed link. `5000M` indicates
-a 5 Gbps SuperSpeed link. ASCII bars compare link speeds against the fastest
-rate shown. Positive rates always get at least one marker so slow links stay
-visible. The chart uses standard `awk`.
+a 5 Gbps SuperSpeed link. Unicode bars compare link speeds against the fastest
+rate shown. The chart uses standard `awk`. Use `--ascii` for terminals that
+cannot display Unicode.
 
 ```text
 USB link speed (full bar = 5000 Mbps)
 
-/:  Bus 02.Port 1: Dev 1, Class=root_hub, Driver=xhci_hcd/4p, 5000M  |####################|
-    |__ Port 2: Dev 3, If 0, Class=Hub, Driver=hub/4p, 5000M          |####################|
-/:  Bus 01.Port 1: Dev 1, Class=root_hub, Driver=xhci_hcd/4p, 480M   |##..................|
-    |__ Port 3: Dev 4, If 0, Class=Video, Driver=uvcvideo, 480M        |##..................|
+/:  Bus 02.Port 1: Dev 1, Class=root_hub, Driver=xhci_hcd/4p, 5000M  ████████████████████
+    |__ Port 2: Dev 3, If 0, Class=Hub, Driver=hub/4p, 5000M         ████████████████████
+/:  Bus 01.Port 1: Dev 1, Class=root_hub, Driver=xhci_hcd/4p, 480M   █▉░░░░░░░░░░░░░░░░░░
+    |__ Port 3: Dev 4, If 0, Class=Video, Driver=uvcvideo, 480M      █▉░░░░░░░░░░░░░░░░░░
+```
+
+The command prints one snapshot by default. Use `--watch` to refresh every
+second, or set an interval and stop with Ctrl-C.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/codevilot/cli/main/entry.sh \
+  | bash -s -- usb-bandwidth --watch 0.5
 ```
 
 Devices on a hub share its upstream link. Actual throughput requires a transfer measurement.
