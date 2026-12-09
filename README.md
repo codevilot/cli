@@ -337,8 +337,8 @@ curl -fsSL https://raw.githubusercontent.com/codevilot/cli/main/entry.sh \
 Devices on a hub share its upstream link. Actual throughput requires a transfer measurement.
 
 The tree labels hub power switching when USB permissions allow reading the
-hub descriptor. Run `usb-bandwidth --power` for an interactive list of ports
-on hubs that report individual power switching. Choose a port and confirm
+hub descriptor. Run `usb-bandwidth --power` to see the same USB tree and link
+speed bars above a list of ports you can control. Choose a port and confirm
 whether to turn it on, turn it off, or restart it. Ports with a USB companion
 are omitted because they require coordinated switching.
 

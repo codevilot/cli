@@ -103,6 +103,15 @@ usb_bandwidth_render() {
     ' "$2" -
 }
 
+usb_bandwidth_snapshot() {
+    local topology="$1" ascii="$2" color="$3" modes="$4"
+    [[ -n "$topology" ]] || return 0
+    usb_bandwidth_render "$ascii" <(
+        usb_bandwidth_device_names /sys/bus/usb/devices
+        printf '%s\n' "$modes"
+    ) "$color" <<<"$topology"
+}
+
 usb_bandwidth_main() {
     local topology previous_topology="" modes="" frame header watch=0 interval=1 ascii=0 color=0 power_menu=0
     while (( $# > 0 )); do
@@ -116,7 +125,7 @@ Show USB device names and negotiated link speeds in the Linux port tree.
   --watch [seconds]   Refresh until Ctrl-C (default interval: 1 second)
   --watch=<seconds>   Set the refresh interval
   --ascii             Use ASCII bars
-  --power             Open the interactive USB port power menu
+  --power             Show the USB tree with interactive port power controls
   -h, --help          Show help
 EOF
                 return 0
@@ -158,31 +167,25 @@ EOF
         print_error "lsusb is required. Install the usbutils package (Ubuntu/Jetson: sudo apt install usbutils)."
         return 1
     fi
+    if [[ -t 1 && "${TERM:-dumb}" != dumb && -z "${NO_COLOR:-}" ]]; then
+        color=1
+    fi
     if (( power_menu )); then
         if (( watch )); then
             print_error "--power and --watch cannot be used together."
             return 2
         fi
-        usb_power_menu
+        usb_power_menu "$ascii" "$color"
         return $?
     fi
 
-    if [[ -t 1 && "${TERM:-dumb}" != dumb && -z "${NO_COLOR:-}" ]]; then
-        color=1
-    fi
     while true; do
         topology="$(LC_ALL=C lsusb -t)" || return $?
         if [[ "$topology" != "$previous_topology" ]]; then
             modes="$(usb_power_hub_modes)"
             previous_topology="$topology"
         fi
-        frame=""
-        if [[ -n "$topology" ]]; then
-            frame="$(usb_bandwidth_render "$ascii" <(
-                usb_bandwidth_device_names /sys/bus/usb/devices
-                printf '%s\n' "$modes"
-            ) "$color" <<<"$topology")" || return $?
-        fi
+        frame="$(usb_bandwidth_snapshot "$topology" "$ascii" "$color" "$modes")" || return $?
         if (( watch )); then
             printf -v header '%s  (refresh every %ss, Ctrl-C to stop)' "$(date '+%F %T')" "$interval"
             frame="$header${frame:+$'\n\n'$frame}"

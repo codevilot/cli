@@ -63,27 +63,31 @@ usb_power_run_native() {
 
 usb_power_menu() (
     local root=/sys/bus/usb/devices hub port child name model bus address state id
+    local ascii="$1" color="$2" topology
     local pick action key modes picked_hub picked_port picked_child label child_address driver
     local temp="" native=""
     local -a hubs ports children buses addresses child_addresses ids drivers
     trap 'if [[ -n "$temp" ]]; then rm -rf -- "$temp"; fi' EXIT
-    if (( EUID != 0 )); then
-        if ! command -v sudo >/dev/null 2>&1; then
-            print_error "USB port power control requires root or sudo."
-            return 1
-        fi
-        sudo -v </dev/tty || return 1
+    local can_control=1
+    if (( EUID != 0 )) && ! { command -v sudo >/dev/null 2>&1 && sudo -v </dev/tty; }; then
+        can_control=0
     fi
 
     while true; do
         hubs=() ports=() children=() buses=() addresses=() child_addresses=() ids=() drivers=()
-        if (( EUID == 0 )); then
+        if (( EUID == 0 || ! can_control )); then
             modes="$(usb_power_hub_modes)"
         else
             # Hub class descriptors often require privileged USB reads.
             modes="$(usb_power_hub_modes sudo -n)" || return 1
         fi
+        topology="$(LC_ALL=C lsusb -t)" || return $?
+        usb_bandwidth_snapshot "$topology" "$ascii" "$color" "$modes" || return $?
         printf '\nUSB port power\n\n'
+        if (( ! can_control )); then
+            printf 'Root or sudo is required to change USB port power.\n'
+            return 0
+        fi
         for hub in "$root"/*; do
             [[ "${hub##*/}" =~ ^[0-9]+-[0-9]+([.][0-9]+)*$ ]] || continue
             [[ -r "$hub/bDeviceClass" && "$(<"$hub/bDeviceClass")" == 09 ]] || continue
@@ -126,11 +130,14 @@ usb_power_menu() (
             done
         done
         if (( ${#ports[@]} == 0 )); then
-            print_error "No independently switchable hub ports could be opened on this system."
-            return 1
+            printf 'No independently switchable hub ports found.\n'
+            return 0
         fi
-        pick="$(read_from_tty 'Port number (0 exits): ')" || return 1
-        [[ "$pick" != 0 ]] || return 0
+        pick="$(read_from_tty 'Port number (r refreshes, 0 exits): ')" || return 1
+        case "$pick" in
+            0) return 0 ;;
+            r|R) continue ;;
+        esac
         [[ "$pick" =~ ^[1-9][0-9]{0,5}$ ]] && (( pick <= ${#ports[@]} )) || continue
         picked_hub="${hubs[pick-1]}" picked_port="${ports[pick-1]}" picked_child="${children[pick-1]}"
         bus="${buses[pick-1]}" address="${addresses[pick-1]}"
