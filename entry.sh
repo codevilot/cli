@@ -16,6 +16,7 @@ REQUIRED_FILES=(
     "commands/github-ssh-test.sh"
     "commands/git-origin.sh"
     "commands/wifi-survey.sh"
+    "commands/usb-bandwidth.sh"
 )
 
 debug() {
@@ -67,6 +68,7 @@ msg() {
             wifi_all_watch) printf '전체 Wi-Fi 사용률 감시' ;;
             show_help) printf '도움말 보기' ;;
             show_version) printf '버전 보기' ;;
+            usb_bandwidth) printf 'USB 링크 속도 보기' ;;
             back) printf '뒤로' ;;
             exit) printf '종료' ;;
             invalid_selection) printf '잘못된 선택' ;;
@@ -94,6 +96,7 @@ msg() {
         wifi_all_watch) printf 'Wi-Fi all utilization watch' ;;
         show_help) printf 'Show help' ;;
         show_version) printf 'Show version' ;;
+        usb_bandwidth) printf 'Show USB link speeds' ;;
         back) printf 'Back' ;;
         exit) printf 'Exit' ;;
         invalid_selection) printf 'Invalid selection' ;;
@@ -234,6 +237,8 @@ load_modules() {
     . "$TEMP_DIR/commands/git-origin.sh"
     # shellcheck source=commands/wifi-survey.sh
     . "$TEMP_DIR/commands/wifi-survey.sh"
+    # shellcheck source=commands/usb-bandwidth.sh
+    . "$TEMP_DIR/commands/usb-bandwidth.sh"
 }
 
 show_help() {
@@ -252,6 +257,7 @@ Available commands:
   github-ssh-test    Verify GitHub SSH authentication
   git-origin         Update repository origin SSH alias
   wifi-survey        Show Linux Wi-Fi channel utilization
+  usb-bandwidth      Show Linux USB topology and link speeds
   help               Show help
   version            Show CLI version
 
@@ -448,6 +454,7 @@ write_info_menu() {
         printf '\n\n'
         printf '  1) %s\n' "$(msg show_help)"
         printf '  2) %s\n' "$(msg show_version)"
+        printf '  3) %s\n' "$(msg usb_bandwidth)"
         printf '  0) %s\n' "$(msg back)"
         printf '\n'
     } | write_to_tty
@@ -592,6 +599,10 @@ show_info_menu() {
                 show_version
                 return 0
                 ;;
+            3)
+                usb_bandwidth_main
+                return $?
+                ;;
             0)
                 return 0
                 ;;
@@ -636,6 +647,10 @@ dispatch() {
         wifi-survey|wifi-channel|wifi-cu)
             shift
             wifi_survey_main "$@"
+            ;;
+        usb-bandwidth)
+            shift
+            usb_bandwidth_main "$@"
             ;;
         help|-h|--help)
             show_help
