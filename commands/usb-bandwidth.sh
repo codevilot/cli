@@ -26,6 +26,8 @@ usb_bandwidth_render() {
             return color && code ? sprintf("%c[%dm%s%c[0m", 27, code, value, 27) : value
         }
         FILENAME != "-" {
+            if ($1 == "connected")
+                next
             if ($1 == "power") {
                 key = ($2 + 0) SUBSEP ($3 + 0)
                 sub(/^power [^ ]+ [^ ]+ /, "")

@@ -1,14 +1,23 @@
 #!/usr/bin/env bash
 
 usb_power_hub_modes() {
-    LC_ALL=C "$@" lsusb -v 2>/dev/null | LC_ALL=C awk '
+    LC_ALL=C "$@" lsusb -v 2>/dev/null | usb_power_parse_hubs
+}
+
+usb_power_parse_hubs() {
+    LC_ALL=C awk '
         /^Bus [0-9]+ Device [0-9]+:/ {
             bus = $2 + 0
             device = $4 + 0
+            ports = 0
         }
         /Per-port power switching/ { print "power", bus, device, "per-port power" }
         /Ganged power switching/ { print "power", bus, device, "shared power" }
         /No power switching/ { print "power", bus, device, "no power switching" }
+        /^[[:space:]]*Hub Port Status:/ { ports = 1 }
+        ports && $1 == "Port" && $2 ~ /^[0-9]+:$/ && /(^|[[:space:]])connect([[:space:]]|$)/ {
+            print "connected", bus, device, $2 + 0
+        }
     '
 }
 
@@ -63,53 +72,66 @@ usb_power_run_native() {
 
 usb_power_restart_result() {
     local child="$1" old_address="$2" old_speed="$3" started="$4" expected_id="$5"
-    local address speed current previous="" stable=0 sample logs path="${1##*/}"
-    for sample in {0..10}; do
+    local address speed current previous="" stable=0 sample logs path="${1##*/}" device_id progress
+    for sample in {0..15}; do
         address="$(cat "$child/devnum" 2>/dev/null)" || address=""
         speed="$(cat "$child/speed" 2>/dev/null)" || speed=""
-        current="$address:$speed"
+        device_id="$(cat "$child/idVendor" 2>/dev/null):$(cat "$child/idProduct" 2>/dev/null)"
+        current="$address:$speed:$device_id"
+        progress="waiting for USB enumeration"
         if [[ -n "$address" && "$address" != "$old_address" && "$speed" =~ ^[0-9]+([.][0-9]+)?$ &&
-            "$(cat "$child/idVendor" 2>/dev/null):$(cat "$child/idProduct" 2>/dev/null)" == "$expected_id" ]]; then
+            "$device_id" =~ ^[[:xdigit:]]{4}:[[:xdigit:]]{4}$ &&
+            ( -z "$expected_id" || "$device_id" == "$expected_id" ) ]]; then
             if [[ "$current" == "$previous" ]]; then
                 stable=$((stable + 1))
             else
                 stable=1
             fi
-            if (( stable >= 5 )); then
-                break
-            fi
             previous="$current"
+            progress="$speed Mbps (device $address)"
         else
             stable=0
             previous=""
         fi
-        [[ "$sample" == 10 ]] || sleep 1
+        if [[ -t 2 ]]; then
+            printf '\r%-76s' "$path  $sample/15s  $progress" >&2
+        fi
+        [[ "$sample" == 15 ]] || sleep 1
     done
+    if [[ -t 2 ]]; then
+        printf '\n' >&2
+    fi
 
     if (( stable >= 5 )); then
-        if [[ "$old_speed" == "$speed" ]]; then
+        if [[ -z "$old_address" ]]; then
+            printf '%s detected device %s at %s Mbps.\n' "$path" "$device_id" "$speed"
+        elif [[ "$old_speed" == "$speed" ]]; then
             printf '%s reconnected at %s Mbps (speed unchanged).\n' "$path" "$speed"
         else
             printf '%s reconnected at %s Mbps (previously %s Mbps).\n' "$path" "$speed" "${old_speed:-unknown}"
         fi
     elif [[ -z "$address" ]]; then
-        printf '%s has not reappeared after 10 seconds.\n' "$path"
+        printf '%s has no enumerated device after 15 seconds.\n' "$path"
     else
-        printf '%s re-enumeration could not be verified after 10 seconds.\n' "$path"
+        printf '%s stable re-enumeration could not be verified after 15 seconds.\n' "$path"
     fi
 
     if command -v journalctl >/dev/null 2>&1 &&
         logs="$(usb_power_run_native journalctl -k --since "@$started" --no-pager -o cat 2>/dev/null)"; then
         LC_ALL=C awk -v path="$path" '
-            index($0, "usb " path ":") {
+            index($0, "usb " path ":") || index($0, "usb " hub "-port" port ":") {
                 if (/USB disconnect/) disconnects++
                 if (/\(-71\)|[: ]-71([[:space:].,)]|$)/) protocol++
                 if (/\(-32\)|[: ]-32([[:space:].,)]|$)/) stalled++
+                if (/unable to enumerate USB device/) enumeration++
             }
+            BEGIN { hub = path; sub(/[.][0-9]+$/, "", hub); port = substr(path, length(hub) + 2) }
             END {
                 if (disconnects || protocol || stalled)
                     printf "Kernel during restart: %d disconnect(s), %d protocol error(s) (-71), %d stalled request(s) (-32).\n",
                         disconnects, protocol, stalled
+                if (enumeration)
+                    printf "Kernel could not enumerate the device %d time(s).\n", enumeration
             }
         ' <<<"$logs"
     fi
@@ -118,7 +140,7 @@ usb_power_restart_result() {
 usb_power_menu() (
     local root=/sys/bus/usb/devices hub port child name model bus address state id
     local ascii="$1" color="$2" topology
-    local pick key modes picked_hub picked_port picked_child child_address driver
+    local pick key modes picked_hub picked_port picked_child child_address driver fresh location
     local temp="" native=""
     local last_result="" action_output started old_speed child_id
     local -a hubs ports children buses addresses child_addresses ids drivers
@@ -142,7 +164,7 @@ usb_power_menu() (
             printf '\n%s\n' "$last_result"
             last_result=""
         fi
-        printf '\nRestartable USB devices\n\n'
+        printf '\nRestartable USB ports\n\n'
         if (( ! can_control )); then
             printf 'Root or sudo is required to change USB port power.\n'
             return 0
@@ -160,8 +182,13 @@ usb_power_menu() (
                 # A paired connector needs coordinated USB 2 and SuperSpeed control.
                 [[ ! -L "$port/peer" ]] || continue
                 child="$hub.${port##*port}"
-                child_address="$(cat "$child/devnum" 2>/dev/null)" || continue
-                [[ "$child_address" =~ ^[0-9]+$ ]] || continue
+                child_address="$(cat "$child/devnum" 2>/dev/null)" || child_address=""
+                if [[ -z "$child_address" ]]; then
+                    key="connected $((10#$bus)) $((10#$address)) ${port##*port}"
+                    [[ $'\n'"$modes"$'\n' == *$'\n'"$key"$'\n'* ]] || continue
+                else
+                    [[ "$child_address" =~ ^[0-9]+$ ]] || continue
+                fi
                 if [[ -r "$port/disable" ]]; then
                     driver=sysfs
                     [[ "$(<"$port/disable")" == 0 ]] || continue
@@ -179,6 +206,9 @@ usb_power_menu() (
                     [[ "$state" == enabled ]] || continue
                 fi
                 name="$(cat "$child/product" 2>/dev/null | LC_ALL=C tr -d '[:cntrl:]')"
+                if [[ -z "$child_address" ]]; then
+                    name="Connected, USB device not enumerated"
+                fi
                 model="$(cat "$hub/product" 2>/dev/null | LC_ALL=C tr -d '[:cntrl:]')"
                 hubs+=("$hub") ports+=("$port") children+=("$child")
                 buses+=("$bus") addresses+=("$address")
@@ -188,7 +218,7 @@ usb_power_menu() (
             done
         done
         if (( ${#ports[@]} == 0 )); then
-            printf 'No connected USB devices can be restarted from this menu.\n'
+            printf 'No connected USB ports can be restarted from this menu.\n'
             return 0
         fi
         pick="$(read_from_tty 'Number to restart (r refreshes, 0 exits): ')" || return 1
@@ -208,11 +238,22 @@ usb_power_menu() (
             print_error "USB topology changed. Select the port again."
             continue
         fi
-        old_speed="$(cat "$picked_child/speed" 2>/dev/null)" || old_speed=""
-        child_id="$(cat "$picked_child/idVendor" 2>/dev/null):$(cat "$picked_child/idProduct" 2>/dev/null)"
-        if [[ ! "$child_id" =~ ^[[:xdigit:]]{4}:[[:xdigit:]]{4}$ ]]; then
-            print_error "USB device identity changed. Select the port again."
-            continue
+        old_speed="" child_id=""
+        if [[ -n "$child_address" ]]; then
+            old_speed="$(cat "$picked_child/speed" 2>/dev/null)" || old_speed=""
+            child_id="$(cat "$picked_child/idVendor" 2>/dev/null):$(cat "$picked_child/idProduct" 2>/dev/null)"
+            if [[ ! "$child_id" =~ ^[[:xdigit:]]{4}:[[:xdigit:]]{4}$ ]]; then
+                print_error "USB device identity changed. Select the port again."
+                continue
+            fi
+        else
+            printf -v location '%03d:%03d' "$((10#$bus))" "$((10#$address))"
+            fresh="$(LC_ALL=C usb_power_run_native lsusb -v -s "$location" 2>/dev/null | usb_power_parse_hubs)"
+            key="connected $((10#$bus)) $((10#$address)) ${picked_port##*port}"
+            if [[ $'\n'"$fresh"$'\n' != *$'\n'"$key"$'\n'* || -e "$picked_child/devnum" ]]; then
+                print_error "USB port connection changed. Select the port again."
+                continue
+            fi
         fi
         started="$(date +%s)"
         printf '\nRestarting %s port %s and waiting for the device...\n' "${picked_hub##*/}" "${picked_port##*port}"
