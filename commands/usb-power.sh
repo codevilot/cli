@@ -61,11 +61,66 @@ usb_power_run_native() {
     fi
 }
 
+usb_power_restart_result() {
+    local child="$1" old_address="$2" old_speed="$3" started="$4" expected_id="$5"
+    local address speed current previous="" stable=0 sample logs path="${1##*/}"
+    for sample in {0..10}; do
+        address="$(cat "$child/devnum" 2>/dev/null)" || address=""
+        speed="$(cat "$child/speed" 2>/dev/null)" || speed=""
+        current="$address:$speed"
+        if [[ -n "$address" && "$address" != "$old_address" && "$speed" =~ ^[0-9]+([.][0-9]+)?$ &&
+            "$(cat "$child/idVendor" 2>/dev/null):$(cat "$child/idProduct" 2>/dev/null)" == "$expected_id" ]]; then
+            if [[ "$current" == "$previous" ]]; then
+                stable=$((stable + 1))
+            else
+                stable=1
+            fi
+            if (( stable >= 5 )); then
+                break
+            fi
+            previous="$current"
+        else
+            stable=0
+            previous=""
+        fi
+        [[ "$sample" == 10 ]] || sleep 1
+    done
+
+    if (( stable >= 5 )); then
+        if [[ "$old_speed" == "$speed" ]]; then
+            printf '%s reconnected at %s Mbps (speed unchanged).\n' "$path" "$speed"
+        else
+            printf '%s reconnected at %s Mbps (previously %s Mbps).\n' "$path" "$speed" "${old_speed:-unknown}"
+        fi
+    elif [[ -z "$address" ]]; then
+        printf '%s has not reappeared after 10 seconds.\n' "$path"
+    else
+        printf '%s re-enumeration could not be verified after 10 seconds.\n' "$path"
+    fi
+
+    if command -v journalctl >/dev/null 2>&1 &&
+        logs="$(usb_power_run_native journalctl -k --since "@$started" --no-pager -o cat 2>/dev/null)"; then
+        LC_ALL=C awk -v path="$path" '
+            index($0, "usb " path ":") {
+                if (/USB disconnect/) disconnects++
+                if (/\(-71\)|[: ]-71([[:space:].,)]|$)/) protocol++
+                if (/\(-32\)|[: ]-32([[:space:].,)]|$)/) stalled++
+            }
+            END {
+                if (disconnects || protocol || stalled)
+                    printf "Kernel during restart: %d disconnect(s), %d protocol error(s) (-71), %d stalled request(s) (-32).\n",
+                        disconnects, protocol, stalled
+            }
+        ' <<<"$logs"
+    fi
+}
+
 usb_power_menu() (
     local root=/sys/bus/usb/devices hub port child name model bus address state id
     local ascii="$1" color="$2" topology
     local pick key modes picked_hub picked_port picked_child child_address driver
     local temp="" native=""
+    local last_result="" action_output started old_speed child_id
     local -a hubs ports children buses addresses child_addresses ids drivers
     trap 'if [[ -n "$temp" ]]; then rm -rf -- "$temp"; fi' EXIT
     local can_control=1
@@ -83,6 +138,10 @@ usb_power_menu() (
         fi
         topology="$(LC_ALL=C lsusb -t)" || return $?
         usb_bandwidth_snapshot "$topology" "$ascii" "$color" "$modes" || return $?
+        if [[ -n "$last_result" ]]; then
+            printf '\n%s\n' "$last_result"
+            last_result=""
+        fi
         printf '\nRestartable USB devices\n\n'
         if (( ! can_control )); then
             printf 'Root or sudo is required to change USB port power.\n'
@@ -149,12 +208,23 @@ usb_power_menu() (
             print_error "USB topology changed. Select the port again."
             continue
         fi
-        printf '\nRestarting %s port %s...\n' "${picked_hub##*/}" "${picked_port##*port}"
-        if [[ "$driver" == sysfs ]]; then
-            usb_power_apply "$picked_port/disable" restart || print_error "USB port restart failed."
-        else
-            usb_power_run_native "$native" "$bus" "$address" "$id" "${picked_port##*port}" restart ||
-                print_error "USB port restart failed."
+        old_speed="$(cat "$picked_child/speed" 2>/dev/null)" || old_speed=""
+        child_id="$(cat "$picked_child/idVendor" 2>/dev/null):$(cat "$picked_child/idProduct" 2>/dev/null)"
+        if [[ ! "$child_id" =~ ^[[:xdigit:]]{4}:[[:xdigit:]]{4}$ ]]; then
+            print_error "USB device identity changed. Select the port again."
+            continue
         fi
+        started="$(date +%s)"
+        printf '\nRestarting %s port %s and waiting for the device...\n' "${picked_hub##*/}" "${picked_port##*port}"
+        if [[ "$driver" == sysfs ]]; then
+            if ! action_output="$(usb_power_apply "$picked_port/disable" restart 2>&1)"; then
+                last_result="Port restart failed. $action_output"
+            fi
+        else
+            if ! action_output="$(usb_power_run_native "$native" "$bus" "$address" "$id" "${picked_port##*port}" restart 2>&1)"; then
+                last_result="Port restart failed. $action_output"
+            fi
+        fi
+        last_result="${last_result:+$last_result$'\n'}$(usb_power_restart_result "$picked_child" "$child_address" "$old_speed" "$started" "$child_id")"
     done
 )
