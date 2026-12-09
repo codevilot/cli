@@ -18,6 +18,7 @@ REQUIRED_FILES=(
     "commands/wifi-survey.sh"
     "commands/usb-bandwidth.sh"
     "commands/usb-power.sh"
+    "commands/usb-power-native.sh"
 )
 
 debug() {
@@ -242,6 +243,8 @@ load_modules() {
     . "$TEMP_DIR/commands/usb-bandwidth.sh"
     # shellcheck source=commands/usb-power.sh
     . "$TEMP_DIR/commands/usb-power.sh"
+    # shellcheck source=commands/usb-power-native.sh
+    . "$TEMP_DIR/commands/usb-power-native.sh"
 }
 
 show_help() {

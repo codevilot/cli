@@ -342,12 +342,11 @@ on hubs that report individual power switching. Choose a port and confirm
 whether to turn it on, turn it off, or restart it. Ports with a USB companion
 are omitted because they require coordinated switching.
 
-The menu uses root or `sudo` and the kernel's USB port `disable` attribute.
-It requires no additional packages or compiler beyond the existing CLI
-requirements. The attribute is normally available starting with Linux 6.0.
-Older kernels can control ports through this menu only if their vendor
-backported it. The menu shows the state reported by the kernel. Measure VBUS
-to verify that the port actually cuts electrical power.
+The menu uses root or `sudo` and prefers the kernel's USB port `disable`
+attribute. On ARM64 and x86-64 Linux it can also send USB hub requests through
+a bundled static helper, including on older kernels without that attribute.
+No extra package or compiler is needed on the target PC. Measure VBUS to
+verify that the port actually cuts electrical power.
 
 ## Tests
 
