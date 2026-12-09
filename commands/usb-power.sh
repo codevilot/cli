@@ -53,10 +53,20 @@ usb_power_apply() (
     fi
 )
 
-usb_power_menu() {
-    local root=/sys/bus/usb/devices hub port child name model bus address state
-    local pick action key modes picked_hub picked_port picked_child label child_address
-    local -a hubs ports children buses addresses child_addresses
+usb_power_run_native() {
+    if (( EUID == 0 )); then
+        "$@"
+    else
+        sudo -n "$@"
+    fi
+}
+
+usb_power_menu() (
+    local root=/sys/bus/usb/devices hub port child name model bus address state id
+    local pick action key modes picked_hub picked_port picked_child label child_address driver
+    local temp="" native=""
+    local -a hubs ports children buses addresses child_addresses ids drivers
+    trap 'if [[ -n "$temp" ]]; then rm -rf -- "$temp"; fi' EXIT
     if (( EUID != 0 )); then
         if ! command -v sudo >/dev/null 2>&1; then
             print_error "USB port power control requires root or sudo."
@@ -66,7 +76,7 @@ usb_power_menu() {
     fi
 
     while true; do
-        hubs=() ports=() children=() buses=() addresses=() child_addresses=()
+        hubs=() ports=() children=() buses=() addresses=() child_addresses=() ids=() drivers=()
         if (( EUID == 0 )); then
             modes="$(usb_power_hub_modes)"
         else
@@ -81,27 +91,42 @@ usb_power_menu() {
             [[ "$bus" =~ ^[0-9]+$ && "$address" =~ ^[0-9]+$ ]] || continue
             key="power $((10#$bus)) $((10#$address)) per-port power"
             [[ $'\n'"$modes"$'\n' == *$'\n'"$key"$'\n'* ]] || continue
+            id="$(<"$hub/idVendor"):$(<"$hub/idProduct")"
             for port in "$hub"/*/"${hub##*/}"-port*; do
                 [[ -d "$port" ]] || continue
                 # A paired connector needs coordinated USB 2 and SuperSpeed control.
                 [[ ! -L "$port/peer" ]] || continue
-                [[ -r "$port/disable" ]] || continue
-                case "$(<"$port/disable")" in
-                    0) state=enabled ;;
-                    1) state=disabled ;;
-                    *) continue ;;
-                esac
+                if [[ -r "$port/disable" ]]; then
+                    driver=sysfs
+                    case "$(<"$port/disable")" in
+                        0) state=enabled ;;
+                        1) state=disabled ;;
+                        *) continue ;;
+                    esac
+                else
+                    driver=native
+                    if [[ -z "$temp" ]]; then
+                        temp="$(mktemp -d "${TMPDIR:-/tmp}/codevilot-usb-power.XXXXXX")" || return 1
+                        if usb_power_unpack_native "$(uname -m)" >"$temp/port-power" &&
+                            chmod 700 "$temp/port-power"; then
+                            native="$temp/port-power"
+                        fi
+                    fi
+                    [[ -n "$native" ]] || continue
+                    state="$(usb_power_run_native "$native" "$bus" "$address" "$id" "${port##*port}" status 2>/dev/null)" || continue
+                fi
                 child="$hub.${port##*port}"
                 name="$(cat "$child/product" 2>/dev/null | LC_ALL=C tr -d '[:cntrl:]')"
                 model="$(cat "$hub/product" 2>/dev/null | LC_ALL=C tr -d '[:cntrl:]')"
                 hubs+=("$hub") ports+=("$port") children+=("$child")
                 buses+=("$bus") addresses+=("$address")
+                ids+=("$id") drivers+=("$driver")
                 child_addresses+=("$(cat "$child/devnum" 2>/dev/null)")
                 printf '  %d) %s (%s) / port %s [%s]  %s\n' "${#ports[@]}" "${model:-USB hub}" "${hub##*/}" "${port##*port}" "$state" "${name:-no device}"
             done
         done
         if (( ${#ports[@]} == 0 )); then
-            print_error "No per-port power controls are exposed by this kernel for unpaired hub ports."
+            print_error "No independently switchable hub ports could be opened on this system."
             return 1
         fi
         pick="$(read_from_tty 'Port number (0 exits): ')" || return 1
@@ -109,6 +134,7 @@ usb_power_menu() {
         [[ "$pick" =~ ^[1-9][0-9]{0,5}$ ]] && (( pick <= ${#ports[@]} )) || continue
         picked_hub="${hubs[pick-1]}" picked_port="${ports[pick-1]}" picked_child="${children[pick-1]}"
         bus="${buses[pick-1]}" address="${addresses[pick-1]}"
+        id="${ids[pick-1]}" driver="${drivers[pick-1]}"
         child_address="${child_addresses[pick-1]}"
         label="$(cat "$picked_child/product" 2>/dev/null | LC_ALL=C tr -d '[:cntrl:]')"
         printf '\n%s port %s (%s)\n' "${picked_hub##*/}" "${picked_port##*port}" "${label:-empty or powered off}"
@@ -120,12 +146,18 @@ usb_power_menu() {
             *) continue ;;
         esac
         confirm "Apply $action to ${picked_hub##*/} port ${picked_port##*port} and anything connected to it?" || continue
-        if [[ ! -r "$picked_port/disable" || -L "$picked_port/peer" ||
+        if [[ ! -d "$picked_port" || -L "$picked_port/peer" ||
             "$(<"$picked_hub/busnum")" != "$bus" || "$(<"$picked_hub/devnum")" != "$address" ||
+            "$(<"$picked_hub/idVendor"):$(<"$picked_hub/idProduct")" != "$id" ||
             "$(cat "$picked_child/devnum" 2>/dev/null)" != "$child_address" ]]; then
             print_error "USB topology changed. Select the port again."
             continue
         fi
-        usb_power_apply "$picked_port/disable" "$action" || print_error "USB port power operation failed."
+        if [[ "$driver" == sysfs ]]; then
+            usb_power_apply "$picked_port/disable" "$action" || print_error "USB port power operation failed."
+        else
+            usb_power_run_native "$native" "$bus" "$address" "$id" "${picked_port##*port}" "$action" ||
+                print_error "USB port power operation failed."
+        fi
     done
-}
+)
